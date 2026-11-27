@@ -8,15 +8,63 @@ import {
   collectDevStyles,
   fetchCssFromModule,
 } from './dev-styles'
-import type { Connect, DevEnvironment, PluginOption } from 'vite'
-import type { GetConfigFn } from '../../types'
+import type { Connect, DevEnvironment, PluginOption, ViteDevServer } from 'vite'
+import type { RoutesManifest } from '../../start-router-plugin/generator-plugins/routes-manifest-plugin'
+
+function getSafeModuleRegistrar(
+  environment: DevEnvironment,
+): ((id: string) => void) | undefined {
+  const fs: { strict: boolean | 'extended' } = environment.config.server.fs
+  if (
+    fs.strict === 'extended' &&
+    'addSafeModule' in environment &&
+    typeof environment.addSafeModule === 'function'
+  ) {
+    return environment.addSafeModule.bind(environment)
+  }
+  return undefined
+}
+
+async function collectUnbundledDevStyles(
+  server: ViteDevServer,
+  entries: Array<string>,
+) {
+  const serverEnv = server.environments[VITE_ENVIRONMENT_NAMES.server]
+  const clientEnv = server.environments[VITE_ENVIRONMENT_NAMES.client]
+  const addSafeServerModule = getSafeModuleRegistrar(serverEnv)
+  const addSafeClientModule = getSafeModuleRegistrar(clientEnv)
+
+  const css = await collectDevStyles({
+    serverEnvironment: {
+      moduleGraph: serverEnv.moduleGraph,
+      async transformRequest(url) {
+        if (addSafeServerModule) {
+          const resolved = await serverEnv.pluginContainer.resolveId(url)
+          if (resolved && !resolved.external) {
+            addSafeServerModule(resolved.id)
+          }
+        }
+        return serverEnv.transformRequest(url)
+      },
+    },
+    rootDirectory: server.config.root,
+    entries,
+    loadCssContents: (url, id) => {
+      if (id) {
+        addSafeClientModule?.(id)
+      }
+      return fetchCssFromModule(clientEnv, url)
+    },
+  })
+  return css ?? ''
+}
 
 export function devServerPlugin({
-  getConfig: _getConfig,
+  getRoutesManifest,
   devSsrStylesEnabled,
   installDevServerMiddleware,
 }: {
-  getConfig: GetConfigFn
+  getRoutesManifest: () => RoutesManifest | undefined
   devSsrStylesEnabled: boolean
   installDevServerMiddleware: boolean | undefined
 }): PluginOption {
@@ -27,6 +75,7 @@ export function devServerPlugin({
   return [
     {
       name: 'tanstack-start-core:dev-server',
+      perEnvironmentStartEndDuringDev: true,
       perEnvironmentWatchChangeDuringDev: true,
       config(_userConfig, { mode }) {
         isTest = isTest ? isTest : mode === 'test'
@@ -52,6 +101,24 @@ export function devServerPlugin({
       configResolved(config) {
         bundledDev =
           config.command === 'serve' && !!config.experimental.bundledDev
+      },
+      async buildStart() {
+        if (
+          this.environment.mode !== 'dev' ||
+          this.environment.name !== VITE_ENVIRONMENT_NAMES.server
+        ) {
+          return
+        }
+        const addSafeModule = getSafeModuleRegistrar(this.environment)
+        if (!addSafeModule) {
+          return
+        }
+        const resolved = await this.resolve(ENTRY_POINTS.server, undefined, {
+          isEntry: true,
+        })
+        if (resolved && !resolved.external) {
+          addSafeModule(resolved.id)
+        }
       },
       generateBundle() {
         if (
@@ -89,6 +156,20 @@ export function devServerPlugin({
         const clientEnv =
           viteDevServer.environments[VITE_ENVIRONMENT_NAMES.client]
 
+        async function collectRouteStyles(entries: Array<string>) {
+          if (entries.length === 0) {
+            return ''
+          }
+          if (!bundledDev) {
+            return collectUnbundledDevStyles(viteDevServer, entries)
+          }
+
+          // Wait for the bundled client's completed graph without
+          // starting Vite's separate normal client container.
+          await ensureLatestClientBuild(clientEnv)
+          return collectBundledDevStyles(bundledStyles, entries) ?? ''
+        }
+
         // CSS middleware registered in PRE-PHASE (before Vite's internal middlewares)
         // This ensures it handles /@tanstack-start/styles.css before any catch-all middleware
         // from other plugins (like nitro) that may be registered in the post-phase.
@@ -114,45 +195,17 @@ export function devServerPlugin({
 
               // Look up route file paths from manifest
               // Only routes registered in the manifest are used - this prevents path injection
-              const routesManifest = (globalThis as any).TSS_ROUTES_MANIFEST as
-                | Record<string, { filePath: string; children?: Array<string> }>
-                | undefined
+              const routesManifest = getRoutesManifest()
 
               if (routesManifest && ids.length > 0) {
                 for (const routeId of ids) {
-                  const route = routesManifest[routeId]
-                  if (route?.filePath) {
-                    entries.push(route.filePath)
+                  if (Object.hasOwn(routesManifest, routeId)) {
+                    entries.push(routesManifest[routeId]!.filePath)
                   }
                 }
               }
 
-              let css = ''
-              if (entries.length > 0) {
-                if (bundledDev) {
-                  // Wait for the bundled client's completed graph without
-                  // starting Vite's separate normal client container.
-                  await ensureLatestClientBuild(clientEnv)
-                  css = collectBundledDevStyles(bundledStyles, entries) ?? ''
-                } else {
-                  css =
-                    (await collectDevStyles({
-                      serverEnvironment:
-                        viteDevServer.environments[
-                          VITE_ENVIRONMENT_NAMES.server
-                        ],
-                      rootDirectory: viteDevServer.config.root,
-                      entries,
-                      loadCssContents: (url) =>
-                        fetchCssFromModule(
-                          viteDevServer.environments[
-                            VITE_ENVIRONMENT_NAMES.client
-                          ],
-                          url,
-                        ),
-                    })) ?? ''
-                }
-              }
+              const css = await collectRouteStyles(entries)
 
               res.setHeader('Content-Type', 'text/css')
               res.setHeader('Cache-Control', 'no-store')

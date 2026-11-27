@@ -66,7 +66,10 @@ export interface CollectDevStylesOptions {
   serverEnvironment: DevStylesEnvironment
   rootDirectory: string
   entries: Array<string>
-  loadCssContents: (url: string) => Promise<string | undefined>
+  loadCssContents: (
+    url: string,
+    id: string | null,
+  ) => Promise<string | undefined>
 }
 
 /**
@@ -84,7 +87,9 @@ export async function collectDevStyles(
 
   // Promise.all keeps graph order while loading the CSS concurrently.
   const cssResults = await Promise.all(
-    orderedCssNodes.map((node) => loadCssContents(node.url)),
+    orderedCssNodes.map(({ url, id, file }) =>
+      loadCssContents(url, file && isCssFile(file) ? id : null),
+    ),
   )
 
   return formatCss(

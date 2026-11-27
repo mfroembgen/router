@@ -1,4 +1,5 @@
-import { defineConfig } from 'vite'
+import { DevEnvironment, defineConfig } from 'vite'
+import type { ServerOptions } from 'vite'
 import { tanstackStart } from '@tanstack/react-start/plugin/vite'
 import viteReact from '@vitejs/plugin-react'
 import { ssrStylesMode, useNitro, viteBundledDev } from './env'
@@ -23,6 +24,15 @@ export default defineConfig(async () => {
     experimental: { bundledDev: viteBundledDev },
     server: {
       port: 3000,
+      fs:
+        !useNitro &&
+        !viteBundledDev &&
+        'addSafeModule' in DevEnvironment.prototype
+          ? ({
+              strict: 'extended',
+              allow: [],
+            } as unknown as ServerOptions['fs'])
+          : undefined,
     },
     plugins: [
       // Nitro is placed BEFORE tanstackStart to test that our CSS middleware

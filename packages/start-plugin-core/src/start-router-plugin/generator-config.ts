@@ -4,6 +4,7 @@ import { routesManifestPlugin } from './generator-plugins/routes-manifest-plugin
 import { prerenderRoutesPlugin } from './generator-plugins/prerender-routes-plugin'
 import type { GeneratorPlugin } from '@tanstack/router-generator'
 import type { Config } from '@tanstack/router-plugin'
+import type { RoutesManifest } from './generator-plugins/routes-manifest-plugin'
 import type { GetConfigFn, TanStackStartCoreOptions } from '../types'
 
 /**
@@ -20,6 +21,7 @@ export function startGeneratorConfig(opts: {
   corePluginOpts: TanStackStartCoreOptions
   prerender: boolean
   clientRouteTree?: GeneratorPlugin
+  onRoutesManifest?: (routes: RoutesManifest) => void
 }): Config {
   const router = opts.getConfig().startConfig.router
   return {
@@ -33,7 +35,7 @@ export function startGeneratorConfig(opts: {
       }),
     plugins: [
       ...(opts.clientRouteTree ? [opts.clientRouteTree] : []),
-      routesManifestPlugin(),
+      routesManifestPlugin(opts.onRoutesManifest),
       ...(opts.prerender ? [prerenderRoutesPlugin()] : []),
       ...(router.plugins ?? []),
     ],

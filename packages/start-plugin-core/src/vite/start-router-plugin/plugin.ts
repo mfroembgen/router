@@ -11,6 +11,7 @@ import { pruneServerOnlySubtrees } from '../../start-router-plugin/pruneServerOn
 import { SERVER_PROP } from '../../start-router-plugin/constants'
 import { escapeRegExp } from '../../utils'
 import type { GetConfigFn } from '../../types'
+import type { RoutesManifest } from '../../start-router-plugin/generator-plugins/routes-manifest-plugin'
 import type { TanStackStartVitePluginCoreOptions } from '../types'
 import type {
   Generator,
@@ -34,6 +35,7 @@ export function tanStackStartRouter(
   startPluginOpts: TanStackStartInputConfig,
   getConfig: GetConfigFn,
   corePluginOpts: TanStackStartVitePluginCoreOptions,
+  onRoutesManifest: (routes: RoutesManifest) => void,
 ): Array<PluginOption> {
   const routerPluginContext = createRouterPluginContext()
 
@@ -145,6 +147,7 @@ export function tanStackStartRouter(
           corePluginOpts,
           prerender: startPluginOpts.prerender?.enabled === true,
           clientRouteTree: clientTreeGeneratorPlugin,
+          onRoutesManifest,
         }),
       routerPluginContext,
     ),

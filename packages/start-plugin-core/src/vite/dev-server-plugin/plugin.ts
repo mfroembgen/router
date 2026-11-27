@@ -1,7 +1,13 @@
 import { isRunnableDevEnvironment } from 'vite'
 import { NodeRequest, sendNodeResponse } from 'srvx/node'
 import { ENTRY_POINTS, VITE_ENVIRONMENT_NAMES } from '../../constants'
+import { cleanId } from '../../start-compiler/utils'
 import { ensureLatestClientBuild } from '../bundled-dev'
+import {
+  createRenderedRoutes,
+  usesExtendedFs,
+  usesRenderedRouteTokens,
+} from './rendered-routes'
 import {
   captureBundledDevStyles,
   collectBundledDevStyles,
@@ -9,14 +15,12 @@ import {
   fetchCssFromModule,
 } from './dev-styles'
 import type { Connect, DevEnvironment, PluginOption, ViteDevServer } from 'vite'
-import type { RoutesManifest } from '../../start-router-plugin/generator-plugins/routes-manifest-plugin'
 
 function getSafeModuleRegistrar(
   environment: DevEnvironment,
 ): ((id: string) => void) | undefined {
-  const fs: { strict: boolean | 'extended' } = environment.config.server.fs
   if (
-    fs.strict === 'extended' &&
+    usesExtendedFs(environment.config.server.fs) &&
     'addSafeModule' in environment &&
     typeof environment.addSafeModule === 'function'
   ) {
@@ -31,8 +35,13 @@ async function collectUnbundledDevStyles(
 ) {
   const serverEnv = server.environments[VITE_ENVIRONMENT_NAMES.server]
   const clientEnv = server.environments[VITE_ENVIRONMENT_NAMES.client]
-  const addSafeServerModule = getSafeModuleRegistrar(serverEnv)
-  const addSafeClientModule = getSafeModuleRegistrar(clientEnv)
+  const registerStyles = usesRenderedRouteTokens(server)
+  const addSafeServerModule = registerStyles
+    ? getSafeModuleRegistrar(serverEnv)
+    : undefined
+  const addSafeClientModule = registerStyles
+    ? getSafeModuleRegistrar(clientEnv)
+    : undefined
 
   const css = await collectDevStyles({
     serverEnvironment: {
@@ -49,9 +58,16 @@ async function collectUnbundledDevStyles(
     },
     rootDirectory: server.config.root,
     entries,
-    loadCssContents: (url, id) => {
-      if (id) {
-        addSafeClientModule?.(id)
+    loadCssContents: async (url, stylesheetFile) => {
+      if (stylesheetFile && addSafeClientModule) {
+        const resolved = await clientEnv.pluginContainer.resolveId(url)
+        if (
+          resolved &&
+          !resolved.external &&
+          cleanId(resolved.id) === stylesheetFile
+        ) {
+          addSafeClientModule(resolved.id)
+        }
       }
       return fetchCssFromModule(clientEnv, url)
     },
@@ -60,19 +76,21 @@ async function collectUnbundledDevStyles(
 }
 
 export function devServerPlugin({
-  getRoutesManifest,
+  getRouteFiles,
   devSsrStylesEnabled,
   installDevServerMiddleware,
 }: {
-  getRoutesManifest: () => RoutesManifest | undefined
+  getRouteFiles: () => Promise<ReadonlyMap<string, string> | undefined>
   devSsrStylesEnabled: boolean
   installDevServerMiddleware: boolean | undefined
 }): PluginOption {
+  const renderedRoutes = createRenderedRoutes()
   let isTest = false
   let bundledDev = false
   let bundledStyles: ReturnType<typeof captureBundledDevStyles> | undefined
 
   return [
+    renderedRoutes.plugin,
     {
       name: 'tanstack-start-core:dev-server',
       perEnvironmentStartEndDuringDev: true,
@@ -177,6 +195,7 @@ export function devServerPlugin({
         // We check pathname.endsWith() to handle basepaths (e.g., /my-app/@tanstack-start/styles.css)
         // since pre-phase runs before Vite's base middleware strips the basepath.
         if (devSsrStylesEnabled) {
+          const useTokens = usesRenderedRouteTokens(viteDevServer)
           viteDevServer.middlewares.use(async (req, res, next) => {
             const url = req.url ?? ''
             const pathname = url.split('?')[0]
@@ -187,21 +206,25 @@ export function devServerPlugin({
             try {
               // Parse route IDs from query param
               const urlObj = new URL(url, 'http://localhost')
-              const routesParam = urlObj.searchParams.get('routes')
-              const ids = routesParam ? routesParam.split(',') : []
+              const ids = useTokens
+                ? renderedRoutes.read(urlObj.searchParams.get('rendered'))
+                : (urlObj.searchParams.get('routes') ?? '').split(',')
+              if (!ids) {
+                res.statusCode = 404
+                res.end()
+                return
+              }
 
               // Build entries list from route file paths
               const entries: Array<string> = []
 
               // Look up route file paths from manifest
               // Only routes registered in the manifest are used - this prevents path injection
-              const routesManifest = getRoutesManifest()
-
-              if (routesManifest && ids.length > 0) {
-                for (const routeId of ids) {
-                  if (Object.hasOwn(routesManifest, routeId)) {
-                    entries.push(routesManifest[routeId]!.filePath)
-                  }
+              const routeFiles = await getRouteFiles()
+              for (const id of ids) {
+                const file = routeFiles?.get(id)
+                if (file) {
+                  entries.push(file)
                 }
               }
 

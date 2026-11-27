@@ -1,7 +1,11 @@
 declare module 'tanstack-start-manifest:v' {
   import type { ServerManifest } from '@tanstack/router-core'
 
-  export const tsrStartManifest: () => ServerManifest
+  export const tsrStartManifest: () => ServerManifest & {
+    getRenderedRoutesToken?: (
+      routeIds: ReadonlyArray<string>,
+    ) => Promise<string>
+  }
 }
 
 declare module 'tanstack-start-route-tree:v' {

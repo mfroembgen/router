@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 import { DEV_STYLES_ATTR } from '@tanstack/router-core'
 import { createHmrFileEditor, test } from '@tanstack/router-e2e-utils'
-import { ssrStylesMode } from '../env'
+import { ssrStylesMode, viteBundledDev } from '../env'
 
 // Whitelist errors that can occur in CI:
 // - net::ERR_NAME_NOT_RESOLVED: transient network issues
@@ -70,6 +70,42 @@ test.describe(`dev.ssrStyles (mode=${ssrStylesMode})`, () => {
 
     test.describe('default (enabled, basepath = vite base)', () => {
       test.use({ javaScriptEnabled: false, whitelistErrors })
+
+      test('includes CSS for a route using the default component', async ({
+        page,
+      }) => {
+        test.skip(
+          viteBundledDev,
+          'Bundled dev collects styles from the client route graph',
+        )
+        await page.goto('/fallback')
+        const fallback = page.getByTestId('fallback-page')
+        await expect(fallback).toHaveText('Rendered by the default component')
+        await expect(fallback).toHaveCSS('color', 'rgb(109, 40, 217)')
+
+        const editor = createHmrFileEditor({
+          rootDir: import.meta.dirname,
+          files: { route: '../src/routes/fallback.tsx' },
+        })
+        await editor.capturePromise
+        const expectColorAfterReload = async (color: string) => {
+          await expect(async () => {
+            await page.reload()
+            await expect(fallback).toHaveCSS('color', color)
+          }).toPass({ timeout: 20_000 })
+        }
+        try {
+          await editor.replaceText(
+            'route',
+            "import '../styles/fallback.css'",
+            '',
+          )
+          await expectColorAfterReload('rgb(0, 0, 0)')
+        } finally {
+          await editor.restoreFiles()
+          await expectColorAfterReload('rgb(109, 40, 217)')
+        }
+      })
 
       test('SSR HTML contains dev styles link tag', async ({ request }) => {
         const response = await request.get('/')

@@ -38,7 +38,7 @@ import {
   transferResponseProtocol,
   withStartRequest,
 } from './internal-request-response'
-import { getStartManifest } from './router-manifest'
+import { addDevStylesLink, getStartManifest } from './router-manifest'
 import {
   DeferredResponse,
   createServerFnErrorResponse,
@@ -76,6 +76,7 @@ import type {
   SsrResponse,
 } from '@tanstack/router-core/ssr/server'
 import type { FinalManifestOptions } from './finalManifest'
+import type { TransformAssetsFn } from './transformAssetUrls'
 
 type TODO = any
 
@@ -635,7 +636,7 @@ export function createStartHandler<TRegister = Register>(
 
   if (process.env.TSS_DEV_SERVER !== 'true') {
     finalManifestResolver.warmup({
-      getBaseManifest: () => getBaseManifest(undefined),
+      getBaseManifest,
     })
   }
 
@@ -829,10 +830,19 @@ export function createStartHandler<TRegister = Register>(
             )
           }
 
+          const devStyles =
+            process.env.TSS_DEV_SERVER === 'true' &&
+            process.env.TSS_DEV_SSR_STYLES_ENABLED !== 'false'
+          let transformDevStyles: TransformAssetsFn | undefined
           const pendingManifest = resolveManifestForRequest({
             request,
             requestInlineCss: requestOpts?.inlineCss,
-            getBaseManifest: () => getBaseManifest(matchedRoutes),
+            getBaseManifest,
+            onTransform: devStyles
+              ? (transform) => {
+                  transformDevStyles = transform
+                }
+              : undefined,
           })
           const manifest = isPromise(pendingManifest)
             ? await waitForRequest(pendingManifest, signal)
@@ -862,6 +872,25 @@ export function createStartHandler<TRegister = Register>(
 
           if (routerInstance._serverResult?.type === 'redirect') {
             return normalizeSsrResponse(routerInstance._serverResult.redirect)
+          }
+
+          if (devStyles) {
+            const matches = _getRenderedMatches(
+              routerInstance.stores.matches.get(),
+            )
+            const boundary = matches.findIndex(
+              (match) => match.ssr === false || match.ssr === 'data-only',
+            )
+            const renderedMatches =
+              boundary < 0 ? matches : matches.slice(0, boundary + 1)
+            await waitForRequest(
+              addDevStylesLink(
+                manifest,
+                renderedMatches.map((match) => match.routeId),
+                transformDevStyles,
+              ),
+              signal,
+            )
           }
 
           earlyHints?.collectDynamic(

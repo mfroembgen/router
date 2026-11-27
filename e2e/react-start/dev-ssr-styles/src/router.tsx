@@ -6,6 +6,11 @@ export function getRouter() {
     routeTree,
     scrollRestoration: true,
     defaultPreload: false,
+    defaultComponent: () => (
+      <p data-testid="fallback-page" className="fallback-page">
+        Rendered by the default component
+      </p>
+    ),
   })
 
   return router

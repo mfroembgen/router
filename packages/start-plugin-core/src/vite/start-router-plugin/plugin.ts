@@ -1,3 +1,4 @@
+import { rootRouteId } from '@tanstack/router-core'
 import { createRouterPluginContext } from '@tanstack/router-plugin/context'
 import {
   tanStackRouterCodeSplitter,
@@ -11,7 +12,6 @@ import { pruneServerOnlySubtrees } from '../../start-router-plugin/pruneServerOn
 import { SERVER_PROP } from '../../start-router-plugin/constants'
 import { escapeRegExp } from '../../utils'
 import type { GetConfigFn } from '../../types'
-import type { RoutesManifest } from '../../start-router-plugin/generator-plugins/routes-manifest-plugin'
 import type { TanStackStartVitePluginCoreOptions } from '../types'
 import type {
   Generator,
@@ -35,8 +35,10 @@ export function tanStackStartRouter(
   startPluginOpts: TanStackStartInputConfig,
   getConfig: GetConfigFn,
   corePluginOpts: TanStackStartVitePluginCoreOptions,
-  onRoutesManifest: (routes: RoutesManifest) => void,
-): Array<PluginOption> {
+): {
+  plugins: Array<PluginOption>
+  getRouteFiles: () => Promise<ReadonlyMap<string, string> | undefined>
+} {
   const routerPluginContext = createRouterPluginContext()
 
   const getGeneratedRouteTreePath = () => {
@@ -60,6 +62,32 @@ export function tanStackStartRouter(
   }
 
   let generatorInstance: Generator | null = null
+  let routeFilesCache:
+    | {
+        crawl: Awaited<ReturnType<Generator['getCrawlingResult']>>
+        files: ReadonlyMap<string, string>
+      }
+    | undefined
+
+  async function getRouteFiles() {
+    const crawl = await generatorInstance?.getCrawlingResult()
+    if (!crawl) {
+      return undefined
+    }
+    if (routeFilesCache?.crawl === crawl) {
+      return routeFilesCache.files
+    }
+
+    const { rootRouteNode, acc } = crawl
+    const files = new Map([[rootRouteId, rootRouteNode.fullPath]])
+    for (const route of acc.routeNodes) {
+      if (route.routePath !== undefined) {
+        files.set(route.routePath, route.fullPath)
+      }
+    }
+    routeFilesCache = { crawl, files }
+    return files
+  }
 
   const clientTreeGeneratorPlugin: GeneratorPlugin = {
     name: 'start-client-tree-plugin',
@@ -138,7 +166,7 @@ export function tanStackStartRouter(
       },
     },
   }
-  return [
+  const plugins: Array<PluginOption> = [
     clientTreePlugin,
     tanstackRouterGenerator(
       () =>
@@ -147,7 +175,6 @@ export function tanStackStartRouter(
           corePluginOpts,
           prerender: startPluginOpts.prerender?.enabled === true,
           clientRouteTree: clientTreeGeneratorPlugin,
-          onRoutesManifest,
         }),
       routerPluginContext,
     ),
@@ -179,4 +206,5 @@ export function tanStackStartRouter(
       }
     }, routerPluginContext),
   ]
+  return { plugins, getRouteFiles }
 }

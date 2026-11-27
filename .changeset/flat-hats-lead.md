@@ -1,5 +1,6 @@
 ---
 '@tanstack/start-plugin-core': patch
+'@tanstack/start-server-core': patch
 ---
 
-Restore React Start's dev route CSS and register the resolved Start SSR entry in Vite's extended filesystem allow-list mode.
+Select dev styles from the routes Start renders. Restore route CSS and load the resolved SSR entry under Vite's extended filesystem checks in unbundled dev.

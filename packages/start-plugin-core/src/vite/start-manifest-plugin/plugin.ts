@@ -7,6 +7,10 @@ import {
   serializeStartManifest,
 } from '../../start-manifest-plugin/manifestBuilder'
 import { createVirtualModule } from '../createVirtualModule'
+import {
+  renderedRoutesModule,
+  usesRenderedRouteTokens,
+} from '../dev-server-plugin/rendered-routes'
 import { normalizeViteClientBuild } from './normalized-client-build'
 import type { GetConfigFn, NormalizedClientBuild } from '../../types'
 import type { PluginOption, Rollup } from 'vite'
@@ -24,6 +28,7 @@ export function startManifestPlugin(opts: {
   let clientBuild: NormalizedClientBuild | undefined
   let cssCodeSplitDisabledFileName: string | undefined
   let devClientRuntime: string | undefined
+  let useTokens = false
 
   return [
     {
@@ -33,6 +38,7 @@ export function startManifestPlugin(opts: {
       },
       enforce: 'post',
       configureServer(server) {
+        useTokens = usesRenderedRouteTokens(server)
         // Vite's separate bundled dev runtime must run before the client entry.
         // Use its SSR output API once available (vitejs/vite#22991).
         devClientRuntime = server.environments[START_ENVIRONMENT_NAMES.client]
@@ -73,7 +79,11 @@ export function startManifestPlugin(opts: {
         }
 
         if (this.environment.config.command === 'serve') {
-          return getEmptyStartManifestModule(clientEntry, devClientRuntime)
+          return getEmptyStartManifestModule(
+            clientEntry,
+            devClientRuntime,
+            useTokens,
+          )
         }
 
         const routeTreeRoutes = globalThis.TSS_ROUTES_MANIFEST
@@ -149,29 +159,29 @@ function getAssetFileNameByName(
 function getEmptyStartManifestModule(
   clientEntry: string,
   clientRuntime?: string,
+  useTokens = false,
 ) {
-  if (clientRuntime) {
-    const entries = [clientRuntime, clientEntry]
-    return `export const tsrStartManifest = () => (${serializeStartManifest({
-      routes: {
-        [rootRouteId]: {
-          preloads: entries,
-          scripts: entries.map((src) => ({
-            attrs: { type: 'module', async: false, src },
-          })),
-        },
+  const entries = clientRuntime ? [clientRuntime, clientEntry] : [clientEntry]
+  const manifest = serializeStartManifest({
+    routes: {
+      [rootRouteId]: {
+        preloads: entries,
+        scripts: entries.map((src) => ({
+          attrs: { type: 'module', async: !clientRuntime, src },
+        })),
       },
-    })})`
-  }
-
+    },
+  })
+  const tokenFactory = useTokens
+    ? `async getRenderedRoutesToken(routeIds) {
+        const id = ${JSON.stringify('/@id/' + renderedRoutesModule)} + encodeURIComponent(JSON.stringify(routeIds))
+        return (await import(/* @vite-ignore */ id)).default
+      },`
+    : ''
   return `export const tsrStartManifest = () => ({
-      routes: {
-        __root__: {
-          preloads: ['${clientEntry}'],
-          scripts: [{ attrs: { type: 'module', async: true, src: '${clientEntry}' } }],
-        },
-      },
-    })`
+    ...(${manifest}),
+    ${tokenFactory}
+  })`
 }
 
 function getDevClientEntry(opts: { basePath: string; bundledDev: boolean }) {

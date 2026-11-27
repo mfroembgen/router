@@ -43,7 +43,6 @@ import type {
 } from './types'
 import type { TanStackStartViteInputConfig } from './schema'
 import type { PluginOption } from 'vite'
-import type { RoutesManifest } from '../start-router-plugin/generator-plugins/routes-manifest-plugin'
 
 export function tanStackStartVite(
   corePluginOpts: TanStackStartVitePluginCoreOptions,
@@ -57,9 +56,13 @@ export function tanStackStartVite(
     parseConfig: parseStartConfig,
   })
   const { getConfig, resolvedStartConfig } = configContext
-  let routesManifest: RoutesManifest | undefined
   const serverFnProviderEnv = corePluginOpts.providerEnvironmentName
   const ssrIsProvider = corePluginOpts.ssrIsProvider
+  const router = tanStackStartRouter(
+    normalizedStartPluginOpts,
+    getConfig,
+    corePluginOpts,
+  )
 
   // When the router basepath and vite base are misaligned during dev,
   // we install a URL rewrite middleware instead of erroring.
@@ -239,14 +242,7 @@ export function tanStackStartVite(
       environments,
       providerEnvName: serverFnProviderEnv,
     }),
-    tanStackStartRouter(
-      normalizedStartPluginOpts,
-      getConfig,
-      corePluginOpts,
-      (manifest) => {
-        routesManifest = manifest
-      },
-    ),
+    router.plugins,
     loadEnvPlugin(),
     createDevClientEntryPlugin({
       framework: corePluginOpts.framework,
@@ -266,7 +262,7 @@ export function tanStackStartVite(
       resolvedStartConfig,
     }),
     devServerPlugin({
-      getRoutesManifest: () => routesManifest,
+      getRouteFiles: router.getRouteFiles,
       devSsrStylesEnabled:
         normalizedStartPluginOpts.dev?.ssrStyles?.enabled ?? true,
       installDevServerMiddleware:

@@ -49,6 +49,7 @@ export interface FinalManifestRequestOptions {
   request: Request
   requestInlineCss: boolean | undefined
   getBaseManifest: GetBaseManifest
+  onTransform?: (transform: TransformAssetsFn | undefined) => void
 }
 
 interface FinalManifestTransformResolver {
@@ -156,6 +157,7 @@ export function createFinalManifestResolver(
       warmup: false,
       request: requestOpts.request,
     })
+    requestOpts.onTransform?.(transformFn)
     const inlineCss = await resolveInlineCssForRequest({
       request: requestOpts.request,
       handlerInlineCss: opts.inlineCss,

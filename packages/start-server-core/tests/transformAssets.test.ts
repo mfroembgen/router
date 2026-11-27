@@ -209,6 +209,8 @@ describe('transformAssets', () => {
   it('transforms manifest stylesheet links', async () => {
     const transformFn = vi.fn(({ url }) => ({
       href: `https://cdn.example.com${url}`,
+      crossOrigin: 'anonymous' as const,
+      rel: 'preload',
     }))
 
     const manifest = await transformManifestAssets(
@@ -229,7 +231,10 @@ describe('transformAssets', () => {
       url: '/assets/app.css',
     })
     expect(manifest.routes.__root__?.css).toEqual([
-      'https://cdn.example.com/assets/app.css',
+      {
+        href: 'https://cdn.example.com/assets/app.css',
+        crossOrigin: 'anonymous',
+      },
     ])
     expect(manifest.routes.__root__?.scripts).toBeUndefined()
   })
